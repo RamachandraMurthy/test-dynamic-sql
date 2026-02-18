@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 import os
 import json
 import time
@@ -20,17 +21,6 @@ from backend.llm_service import generate_sql
 # Configure Gemini
 API_KEY = os.getenv("GEMINI_API_KEY")
 genai.configure(api_key=API_KEY)
-
-app = FastAPI()
-
-# Enable CORS for development convenience
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 # ============================================================
 # SESSION MANAGEMENT FOR MCP CHAT
@@ -70,9 +60,10 @@ def get_or_create_chat_session(session_id: str):
 # Global model variable (initialized in startup)
 mcp_chat_model = None
 
-# Startup configuration
-@app.on_event("startup")
-async def startup_event():
+# Modern lifespan approach (replaces deprecated @app.on_event("startup"))
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifespan: initialize DB and discover MCP tools on startup."""
     global mcp_chat_model
     init_db()
     
@@ -93,6 +84,22 @@ async def startup_event():
             model_name='gemini-2.0-flash',
             system_instruction=MCP_CHAT_SYSTEM_INSTRUCTION
         )
+    
+    yield  # Application runs here
+    
+    # Shutdown cleanup (if needed)
+    print("Shutting down application...")
+
+app = FastAPI(lifespan=lifespan)
+
+# Enable CORS for development convenience
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 class QueryRequest(BaseModel):
     question: str

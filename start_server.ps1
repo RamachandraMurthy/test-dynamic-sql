@@ -28,8 +28,39 @@ $mcpJob = Start-Job -ScriptBlock {
 }
 Write-Host "MCP Server started (Job ID: $($mcpJob.Id))" -ForegroundColor Cyan
 
-# Give MCP server a moment to start
-Start-Sleep -Seconds 2
+# Wait for MCP server to be ready (TCP port check with retry)
+Write-Host "Waiting for MCP Server to be ready..." -ForegroundColor Yellow
+$maxRetries = 15
+$retryCount = 0
+$mcpReady = $false
+
+while ($retryCount -lt $maxRetries -and -not $mcpReady) {
+    Start-Sleep -Seconds 1
+    $retryCount++
+    try {
+        $tcpClient = New-Object System.Net.Sockets.TcpClient
+        $tcpClient.Connect("127.0.0.1", 8001)
+        $tcpClient.Close()
+        $mcpReady = $true
+        Write-Host "MCP Server is ready! (port 8001 is open)" -ForegroundColor Green
+    } catch {
+        Write-Host "  Attempt $retryCount/$maxRetries - MCP server not ready yet..." -ForegroundColor DarkGray
+        
+        # Check if the job has failed
+        $jobState = Get-Job -Id $mcpJob.Id | Select-Object -ExpandProperty State
+        if ($jobState -eq "Failed" -or $jobState -eq "Completed") {
+            Write-Host "ERROR: MCP Server job ended unexpectedly (State: $jobState)" -ForegroundColor Red
+            $jobOutput = Receive-Job -Id $mcpJob.Id 2>&1
+            Write-Host "Job output: $jobOutput" -ForegroundColor Red
+            break
+        }
+    }
+}
+
+if (-not $mcpReady) {
+    Write-Host "WARNING: MCP Server may not be fully ready. Proceeding anyway..." -ForegroundColor Yellow
+    Write-Host "  (The main server will still work but MCP chat tools may not be available)" -ForegroundColor Yellow
+}
 
 # Start the main FastAPI server
 Write-Host ""
@@ -53,4 +84,3 @@ try {
     Remove-Job -Job $mcpJob -Force -ErrorAction SilentlyContinue
     Write-Host "All servers stopped." -ForegroundColor Cyan
 }
-
