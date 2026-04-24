@@ -75,19 +75,32 @@
         <div class="main-content">
             <!-- Chat Section -->
             <section id="chat-section" class="content-section active">
-                <header class="section-header">
-                    <h2>Chat with Your Data</h2>
-                    <p>Ask questions about your data in plain English.</p>
+                <header class="section-header section-header--split">
+                    <div class="header-content">
+                        <h2>Chat with Your Data</h2>
+                        <p>Ask questions about your data in plain English.</p>
+                    </div>
+                    <button type="button" class="new-chat-btn" onclick="startNewChat()">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M12 5V19M5 12H19" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                        </svg>
+                        New Chat
+                    </button>
                 </header>
 
                 <main class="chat-container" id="chat-container">
                     <div class="message bot-message">
                         <div class="message-content">
-                            Hello! I can help you query the <strong>Employees</strong> database. Ask me something like:
+                            <strong>Direct NLP-to-SQL Chat</strong><br><br>
+                            This view demonstrates the core idea: your question goes straight to the LLM, which converts it
+                            into a dynamic SQL query against the <strong>employees</strong> and <strong>departments</strong> tables.
+                            The generated SQL runs on SQLite and the rows come back to you — no MCP, no tool layer, just NLP &rarr; SQL &rarr; data.
                             <ul>
                                 <li>"Who earns more than 100k?"</li>
                                 <li>"Show me all people in Engineering."</li>
+                                <li>"Which department has the highest budget?"</li>
                             </ul>
+                            <em>Compare with <strong>MCP Chat</strong> in the sidebar to see the same capability exposed through an MCP server.</em>
                         </div>
                     </div>
                     <!-- Messages will be appended here -->
@@ -142,12 +155,12 @@
 
             <!-- MCP Chat Section -->
             <section id="mcp-chat-section" class="content-section">
-                <header class="section-header mcp-header">
+                <header class="section-header section-header--split">
                     <div class="header-content">
                         <h2>MCP Chat <span class="mcp-badge">MCP Enabled</span></h2>
                         <p>Chat with an AI that uses MCP tools for database queries. Ask anything!</p>
                     </div>
-                    <button class="new-chat-btn" onclick="startNewMcpChat()">
+                    <button type="button" class="new-chat-btn" onclick="startNewMcpChat()">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <path d="M12 5V19M5 12H19" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                         </svg>
@@ -158,14 +171,30 @@
                 <main class="chat-container" id="mcp-chat-container">
                     <div class="message bot-message">
                         <div class="message-content">
-                            <strong>🤖 MCP-Powered Assistant</strong><br><br>
-                            I can answer <strong>any question</strong>! When you ask about employees or departments,
-                            I'll automatically use MCP tools to query the database.
+                            <strong>MCP-Powered Assistant</strong><br><br>
+                            This is a <strong>dual-purpose chat</strong> — it works as both a general assistant and a database assistant,
+                            and the LLM decides which mode applies on every message:
                             <ul>
-                                <li><strong>Database queries:</strong> "Who earns more than 100k?"</li>
-                                <li><strong>General chat:</strong> "What is 2 + 2?" or "Tell me a joke"</li>
+                                <li><strong>General chat</strong> — for anything unrelated to the database (greetings, math, trivia,
+                                    casual conversation), the LLM answers directly. No SQL is generated, no MCP server is called.
+                                    The response badge will show <code>direct</code>.</li>
+                                <li><strong>Database queries</strong> — when your question matches the tools published by the MCP server
+                                    (employees, departments, salaries, roles, locations, budgets, managers, schema, raw table data),
+                                    the LLM calls the MCP server, which generates dynamic SQL, runs it on SQLite, and returns JSON.
+                                    The LLM then turns that JSON into a natural-language answer. The response badge will show <code>mcp_tool</code>.</li>
                             </ul>
-                            <em>Watch the response type badge to see when MCP tools are used!</em>
+                            The same NLP-to-SQL capability as the <strong>Chat</strong> view powers the database side here, but
+                            it sits <em>behind</em> the MCP boundary — the LLM never touches the database directly. It only sees the
+                            tools (<code>query_database</code>, <code>get_database_schema</code>, <code>get_table_raw_data</code>) the MCP server publishes.
+                            This view also keeps conversation context, so follow-ups like <em>"and where do they work?"</em> resolve correctly.
+                            <br><br>
+                            <strong>Try it:</strong>
+                            <ul>
+                                <li>"Who earns more than 100k?" &rarr; "and what are their roles?" (database, with follow-up)</li>
+                                <li>"What tables are in the database?" (schema lookup via MCP)</li>
+                                <li>"What is 2 + 2?" or "Tell me a joke" (general chat, no MCP)</li>
+                            </ul>
+                            <em>Watch the response type badge after each reply to see which path was taken.</em>
                         </div>
                     </div>
                 </main>

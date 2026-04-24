@@ -73,7 +73,7 @@ async def lifespan(app: FastAPI):
         mcp_tools = await get_tools_from_all_mcp_servers()
         
         mcp_chat_model = genai.GenerativeModel(
-            model_name='gemini-2.0-flash',
+            model_name='gemini-flash-latest',
             system_instruction=MCP_CHAT_SYSTEM_INSTRUCTION,
             tools=[mcp_tools] if mcp_tools.function_declarations else []
         )
@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"Failed to discover MCP tools: {e}")
         mcp_chat_model = genai.GenerativeModel(
-            model_name='gemini-2.0-flash',
+            model_name='gemini-flash-latest',
             system_instruction=MCP_CHAT_SYSTEM_INSTRUCTION
         )
     

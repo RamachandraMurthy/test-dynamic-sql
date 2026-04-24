@@ -12,7 +12,7 @@ if not API_KEY:
 genai.configure(api_key=API_KEY)
 
 # Use a model that is good at code/logic. Gemini 1.5 Flash is usually good for this speed/cost.
-MODEL_NAME = 'gemini-2.0-flash'
+MODEL_NAME = 'gemini-flash-latest'
 
 SYSTEM_INSTRUCTION = """You are an assistant that generates read-only SQL queries for a SQLite database.
 The database contains two tables: `employees` and `departments`.

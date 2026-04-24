@@ -10,11 +10,21 @@ A powerful natural language interface for querying and exploring databases using
 
 This application allows users to interact with a database using natural language. It leverages Google's Gemini models for both standard text-to-SQL generation and advanced tool-calling through a custom MCP server.
 
+## Two Chat Modes
+
+The UI exposes two distinct chat experiences side-by-side, so you can compare the same NLP-to-SQL capability with and without an MCP layer:
+
+| Sidebar item | What it demonstrates | Endpoint |
+| :--- | :--- | :--- |
+| **Chat** | Direct NLP &rarr; SQL &rarr; data. Your question goes straight to Gemini, which generates a SQLite query that the backend runs against the `employees` and `departments` tables. No MCP, no tools, no chat history. | `POST /query` |
+| **MCP Chat** | Dual-purpose assistant. Gemini decides per-message whether the question is general chat (answered directly) or a database question (routed through the MCP server's published tools). The MCP server owns SQL generation; the LLM never touches the database directly. Conversation context is preserved, so follow-ups work. | `POST /mcp-chat` |
+
+The response badge in MCP Chat shows `direct` when no tool was called and `mcp_tool` when the MCP server was invoked.
+
 ## Features
 
 - **Natural Language Querying**: Ask questions like "Who works in Engineering?" or "Show me the top 3 salaries" and get real-time SQL results.
-- **MCP Integration**: Uses FastMCP to provide the LLM with direct access to database tools (schema viewing, raw data access, intelligent querying).
-- **Interactive Chat**: A persistent chat interface that understands context and follow-up questions.
+- **MCP Integration**: Uses FastMCP to expose database tools (`query_database`, `get_database_schema`, `get_table_raw_data`) to the LLM. Tools are discovered at startup from a registry of MCP servers, so additional servers can be added by URL.
 - **Schema Explorer**: Dynamically view the database structure and table definitions.
 - **Raw Data Viewer**: Inspect the contents of tables directly from the UI.
 - **Self-Healing Database**: The SQLite database (`backend/chat_data.db`) is automatically initialized and seeded on application startup.
@@ -23,8 +33,8 @@ This application allows users to interact with a database using natural language
 
 - **Frontend**: Vanilla JavaScript, HTML5, CSS3
 - **Backend**: FastAPI (Python)
-- **AI/LLM**: Google Gemini 2.0 Flash / 1.5 Flash
-- **MCP**: FastMCP for Python
+- **AI/LLM**: Google Gemini (`gemini-flash-latest`)
+- **MCP**: FastMCP for Python (SSE transport)
 - **Database**: SQLite
 
 ## Getting Started

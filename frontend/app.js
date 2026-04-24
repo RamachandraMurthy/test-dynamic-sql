@@ -28,6 +28,28 @@ const chatContainer = document.getElementById('chat-container');
 const chatForm = document.getElementById('chat-form');
 const userInput = document.getElementById('user-input');
 
+const DIRECT_CHAT_WELCOME_HTML = `
+    <div class="message bot-message">
+        <div class="message-content">
+            <strong>Direct NLP-to-SQL Chat</strong><br><br>
+            This view demonstrates the core idea: your question goes straight to the LLM, which converts it
+            into a dynamic SQL query against the <strong>employees</strong> and <strong>departments</strong> tables.
+            The generated SQL runs on SQLite and the rows come back to you — no MCP, no tool layer, just NLP &rarr; SQL &rarr; data.
+            <ul>
+                <li>"Who earns more than 100k?"</li>
+                <li>"Show me all people in Engineering."</li>
+                <li>"Which department has the highest budget?"</li>
+            </ul>
+            <em>Compare with <strong>MCP Chat</strong> in the sidebar to see the same capability exposed through an MCP server.</em>
+        </div>
+    </div>
+`;
+
+function startNewChat() {
+    userInput.value = '';
+    chatContainer.innerHTML = DIRECT_CHAT_WELCOME_HTML;
+}
+
 chatForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const question = userInput.value.trim();
