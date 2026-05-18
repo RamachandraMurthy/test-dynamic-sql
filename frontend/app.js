@@ -618,11 +618,10 @@ function appendMcpToolResponse(data) {
         msgDiv.appendChild(sqlBlock);
     }
 
-    // AI Response text
     if (data.response) {
         const responseDiv = document.createElement('div');
         responseDiv.className = 'message-content mcp-response-text';
-        responseDiv.textContent = data.response;
+        responseDiv.innerHTML = renderMarkdownLite(data.response);
         msgDiv.appendChild(responseDiv);
     }
 
@@ -634,20 +633,54 @@ function appendMcpDirectResponse(text) {
     const msgDiv = document.createElement('div');
     msgDiv.className = 'message bot-message';
 
-    // Type badge
     const badgeDiv = document.createElement('div');
     badgeDiv.className = 'response-type-badge direct-badge';
     badgeDiv.innerHTML = '<span class="badge-icon">💬</span> Direct Response';
     msgDiv.appendChild(badgeDiv);
 
-    // Response text
     const contentDiv = document.createElement('div');
     contentDiv.className = 'message-content';
-    contentDiv.textContent = text;
+    contentDiv.innerHTML = renderMarkdownLite(text);
     msgDiv.appendChild(contentDiv);
 
     mcpChatContainer.appendChild(msgDiv);
     scrollMcpToBottom();
+}
+
+// Lightweight, safe markdown renderer (no external deps).
+// HTML-escapes input first, then applies a small subset:
+//   **bold**, *italic*, _italic_, `code`, paragraphs (blank lines),
+//   bullet lists (lines starting with - or *), and single newlines as <br>.
+function renderMarkdownLite(text) {
+    if (text == null) return '';
+    const escape = (s) => s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const inline = (s) => s
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
+        .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
+
+    const escaped = escape(String(text));
+    const blocks = escaped.split(/\n{2,}/);
+
+    return blocks.map((block) => {
+        const lines = block.split('\n');
+        const isList = lines.every((ln) => /^\s*[-*]\s+/.test(ln));
+        if (isList) {
+            const items = lines
+                .map((ln) => ln.replace(/^\s*[-*]\s+/, ''))
+                .map((ln) => `<li>${inline(ln)}</li>`)
+                .join('');
+            return `<ul>${items}</ul>`;
+        }
+        return `<p>${inline(lines.join('<br>'))}</p>`;
+    }).join('');
 }
 
 function scrollMcpToBottom() {

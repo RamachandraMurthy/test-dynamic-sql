@@ -60,6 +60,61 @@ def get_or_create_chat_session(session_id: str):
 # Global model variable (initialized in startup)
 mcp_chat_model = None
 
+# Max model↔tool turns per /mcp-chat request (avoids infinite loops if the model keeps calling tools)
+MAX_MCP_TOOL_ROUNDS = 8
+
+
+def _collect_function_calls_from_response(response) -> list:
+    """Return all FunctionCall protos from the first candidate (Gemini may use multiple parts)."""
+    if not response.candidates:
+        return []
+    parts = response.candidates[0].content.parts
+    return [
+        p.function_call
+        for p in parts
+        if p and "function_call" in p and p.function_call and p.function_call.name
+    ]
+
+
+def _response_text_best_effort(response) -> str:
+    """Return user-visible text; never stringify the raw SDK response object."""
+    try:
+        return response.text
+    except (ValueError, IndexError, AttributeError):
+        if not response.candidates:
+            return (
+                "No model response was returned (empty candidates). "
+                "The prompt may have been blocked or the request failed."
+            )
+        parts = response.candidates[0].content.parts
+        texts = [p.text for p in parts if p and "text" in p and p.text]
+        if texts:
+            return "\n".join(texts)
+        return (
+            "The model returned a non-text response. If you were expecting data, "
+            "try rephrasing your question or clear the chat session and try again."
+        )
+
+
+async def _invoke_mcp_tool(tool_name: str, tool_args: dict) -> dict:
+    """Call the tool on its registered MCP server and parse JSON content."""
+    server_url = TOOL_TO_SERVER_MAP.get(tool_name)
+    if not server_url:
+        return {"error": f"No server registered for tool: {tool_name}"}
+    try:
+        async with Client(server_url) as mcp_client:
+            mcp_result = await mcp_client.call_tool(tool_name, tool_args)
+            if mcp_result and getattr(mcp_result, "content", None):
+                result_text = mcp_result.content[0].text if mcp_result.content else "{}"
+                try:
+                    return json.loads(result_text)
+                except json.JSONDecodeError:
+                    return {"raw": result_text, "error": "MCP result was not valid JSON"}
+            return {"error": "No result from MCP server"}
+    except Exception as mcp_error:
+        return {"error": f"MCP server error ({server_url}): {str(mcp_error)}"}
+
+
 # Modern lifespan approach (replaces deprecated @app.on_event("startup"))
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -71,13 +126,34 @@ async def lifespan(app: FastAPI):
     try:
         print("Discovering tools from all registered MCP servers...")
         mcp_tools = await get_tools_from_all_mcp_servers()
-        
+        decls = list(mcp_tools.function_declarations)
+        names = [d.name for d in decls if d.name]
+        tool_instruction_suffix = ""
+        mcp_tool_config = None
+        if decls:
+            tool_list = ", ".join(names)
+            tool_instruction_suffix = (
+                f"\n\nREGISTERED MCP TOOLS — you may ONLY call tools whose names appear in this list "
+                f"(exact spelling): {tool_list}.\n"
+                "- Questions about employees, departments, salaries, roles, etc.: use query_database "
+                "with the user's request as the natural-language `question` argument.\n"
+                "- To see tables/columns: use get_database_schema.\n"
+                "- To read an entire table by name: use get_table_raw_data.\n"
+                "Do not invent tool names (e.g. list_tables or sql-server:…); they will fail."
+            )
+            # Note: Gemini rejects allowed_function_names unless mode is ANY.
+            # We keep AUTO so the model can also reply with plain text when no tool is needed;
+            # the system instruction above already restricts callable names.
+            mcp_tool_config = {
+                "function_calling_config": {"mode": "auto"}
+            }
         mcp_chat_model = genai.GenerativeModel(
             model_name='gemini-flash-latest',
-            system_instruction=MCP_CHAT_SYSTEM_INSTRUCTION,
-            tools=[mcp_tools] if mcp_tools.function_declarations else []
+            system_instruction=MCP_CHAT_SYSTEM_INSTRUCTION + tool_instruction_suffix,
+            tools=[mcp_tools] if decls else [],
+            tool_config=mcp_tool_config,
         )
-        print(f"MCP Chat model initialized with {len(mcp_tools.function_declarations)} tools from aggregated registry.")
+        print(f"MCP Chat model initialized with {len(decls)} tools from aggregated registry.")
     except Exception as e:
         print(f"Failed to discover MCP tools: {e}")
         mcp_chat_model = genai.GenerativeModel(
@@ -118,8 +194,8 @@ class MCPChatRequest(BaseModel):
 
 # Registry of independent MCP servers (can be local or remote URLs)
 MCP_SERVER_REGISTRY = [
-    "http://127.0.0.1:8001/sse",
-    # Add external servers here, e.g., "https://mcp.external-api.com/sse"
+    "http://127.0.0.1:8001/mcp",
+    # Add external servers here, e.g., "https://mcp.external-api.com/mcp"
 ]
 
 # Map to store which tool belongs to which server URL for dynamic routing
@@ -198,10 +274,11 @@ async def mcp_chat(request: MCPChatRequest):
     
     Flow:
     1. Send user message to Gemini with tool definitions (with session persistence)
-    2. If Gemini calls a tool, invoke the MCP server
-    3. Return tool results back to Gemini for final response
-    4. If no tool needed, return direct response
+    2. If Gemini calls tool(s), invoke the MCP server(s); repeat until the model returns text
+    3. Return JSON suitable for the frontend (no raw SDK repr strings)
     """
+    from google.generativeai.types import content_types
+
     try:
         user_message = request.message
         session_id = request.session_id
@@ -211,81 +288,63 @@ async def mcp_chat(request: MCPChatRequest):
             import uuid
             session_id = str(uuid.uuid4())
         
-        # Step 1: Get or create chat session for context persistence
         chat = get_or_create_chat_session(session_id)
         response = chat.send_message(user_message)
-        
-        # Check if Gemini wants to call a function
-        if response.candidates[0].content.parts:
-            first_part = response.candidates[0].content.parts[0]
-            
-            # Check if it's a function call
-            if hasattr(first_part, 'function_call') and first_part.function_call.name:
-                function_call = first_part.function_call
-                tool_name = function_call.name
-                tool_args = dict(function_call.args) if function_call.args else {}
-                
-                # Step 2: Dynamically route tool call to the correct MCP server
-                mcp_result = None
-                server_url = TOOL_TO_SERVER_MAP.get(tool_name)
-                
-                if not server_url:
-                    mcp_result_data = {"error": f"No server registered for tool: {tool_name}"}
-                else:
-                    try:
-                        async with Client(server_url) as mcp_client:
-                            mcp_result = await mcp_client.call_tool(tool_name, tool_args)
-                            # Extract the result data
-                            if mcp_result and hasattr(mcp_result, 'content'):
-                                # Parse the content from MCP response
-                                result_text = mcp_result.content[0].text if mcp_result.content else "{}"
-                                mcp_result_data = json.loads(result_text)
-                            else:
-                                mcp_result_data = {"error": "No result from MCP server"}
-                    except Exception as mcp_error:
-                        mcp_result_data = {"error": f"MCP server error ({server_url}): {str(mcp_error)}"}
-                
-                # Step 3: Send tool result back to Gemini for final response
-                from google.generativeai.types import content_types
-                
-                function_response = content_types.to_content({
-                    "parts": [{
-                        "function_response": {
-                            "name": tool_name,
-                            "response": {"result": mcp_result_data}
-                        }
-                    }]
-                })
-                
-                final_response = chat.send_message(function_response)
-                final_text = final_response.text if hasattr(final_response, 'text') else str(final_response)
-                
+
+        used_mcp = False
+        primary_tool_name = None
+        primary_tool_args = None
+        primary_tool_result = None
+
+        for _ in range(MAX_MCP_TOOL_ROUNDS):
+            fcs = _collect_function_calls_from_response(response)
+            if not fcs:
+                text = _response_text_best_effort(response)
+                if used_mcp:
+                    return {
+                        "type": "mcp_tool",
+                        "session_id": session_id,
+                        "tool_used": primary_tool_name,
+                        "tool_args": primary_tool_args,
+                        "tool_result": primary_tool_result,
+                        "response": text,
+                    }
                 return {
-                    "type": "mcp_tool",
+                    "type": "direct",
                     "session_id": session_id,
-                    "tool_used": tool_name,
-                    "tool_args": tool_args,
-                    "tool_result": mcp_result_data,
-                    "response": final_text
+                    "tool_used": None,
+                    "response": text,
                 }
-            
-            # No function call - direct text response
-            response_text = response.text if hasattr(response, 'text') else str(response)
-            return {
-                "type": "direct",
-                "session_id": session_id,
-                "tool_used": None,
-                "response": response_text
-            }
-        
-        # Fallback response
+
+            used_mcp = True
+            fr_parts = []
+            for fc in fcs:
+                tool_name = fc.name
+                tool_args = dict(fc.args) if fc.args else {}
+                mcp_result_data = await _invoke_mcp_tool(tool_name, tool_args)
+                if primary_tool_name is None:
+                    primary_tool_name = tool_name
+                    primary_tool_args = tool_args
+                    primary_tool_result = mcp_result_data
+                fr_parts.append({
+                    "function_response": {
+                        "name": tool_name,
+                        "response": {"result": mcp_result_data},
+                    }
+                })
+
+            response = chat.send_message(content_types.to_content({"parts": fr_parts}))
+
+        text = _response_text_best_effort(response)
         return {
-            "type": "direct",
+            "type": "mcp_tool",
             "session_id": session_id,
-            "tool_used": None,
-            "response": "I'm not sure how to respond to that."
+            "tool_used": primary_tool_name,
+            "tool_args": primary_tool_args,
+            "tool_result": primary_tool_result,
+            "response": text,
         }
-        
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"MCP Chat error: {str(e)}")
 

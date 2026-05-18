@@ -2,4 +2,4 @@ fastapi
 uvicorn
 google-generativeai
 python-dotenv
-fastmcp
+fastmcp>=3.2,<4
