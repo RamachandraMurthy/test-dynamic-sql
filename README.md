@@ -17,14 +17,14 @@ The UI exposes two distinct chat experiences side-by-side, so you can compare th
 | Sidebar item | What it demonstrates | Endpoint |
 | :--- | :--- | :--- |
 | **Chat** | Direct NLP &rarr; SQL &rarr; data. Your question goes straight to Gemini, which generates a SQLite query that the backend runs against the `employees` and `departments` tables. No MCP, no tools, no chat history. | `POST /query` |
-| **MCP Chat** | Dual-purpose assistant. Gemini decides per-message whether the question is general chat (answered directly) or a database question (routed through the MCP server's published tools). The MCP server owns SQL generation; the LLM never touches the database directly. Conversation context is preserved, so follow-ups work. | `POST /mcp-chat` |
+| **MCP Chat** | Dual-purpose assistant. Gemini decides per-message whether the question is general chat (answered directly) or a database question (routed through the MCP server's published tools). The MCP server owns SQL generation; the LLM never touches the database directly. Conversation context is preserved, so follow-ups work. The backend may run **several model↔tool rounds** in one request (capped) until the model produces a text answer—useful when the model chains tools or needs another pass after seeing results. | `POST /mcp-chat` |
 
-The response badge in MCP Chat shows `direct` when no tool was called and `mcp_tool` when the MCP server was invoked.
+The response badge in MCP Chat shows `direct` when no tool was called and `mcp_tool` when at least one MCP tool was invoked. Bot messages are rendered with a **small, HTML-safe markdown subset** (bold, italic, inline code, lists, paragraphs). Clear a stuck or noisy thread with `DELETE /mcp-chat/session/{session_id}`.
 
 ## Features
 
 - **Natural Language Querying**: Ask questions like "Who works in Engineering?" or "Show me the top 3 salaries" and get real-time SQL results.
-- **MCP Integration**: Uses FastMCP to expose database tools (`query_database`, `get_database_schema`, `get_table_raw_data`) to the LLM. Tools are discovered at startup from a registry of MCP servers, so additional servers can be added by URL.
+- **MCP Integration**: Uses **FastMCP 3.x** with **streamable HTTP** (default server URL `http://127.0.0.1:8001/mcp`). Database tools (`query_database`, `get_database_schema`, `get_table_raw_data`) are exposed to the LLM with **Pydantic-typed outputs** so discovery returns a clear JSON contract. Tools are aggregated at startup from `MCP_SERVER_REGISTRY` in `backend/main.py`; add another base URL to register more servers.
 - **Schema Explorer**: Dynamically view the database structure and table definitions.
 - **Raw Data Viewer**: Inspect the contents of tables directly from the UI.
 - **Self-Healing Database**: The SQLite database (`backend/chat_data.db`) is automatically initialized and seeded on application startup.
@@ -34,7 +34,7 @@ The response badge in MCP Chat shows `direct` when no tool was called and `mcp_t
 - **Frontend**: Vanilla JavaScript, HTML5, CSS3
 - **Backend**: FastAPI (Python)
 - **AI/LLM**: Google Gemini (`gemini-flash-latest`)
-- **MCP**: FastMCP for Python (SSE transport)
+- **MCP**: FastMCP 3.x for Python (streamable **HTTP** transport; MCP endpoint path `/mcp`)
 - **Database**: SQLite
 
 ## Getting Started
@@ -78,9 +78,9 @@ The project includes convenient PowerShell scripts to manage the servers:
 ```
 
 The start script will:
-1. Start the **MCP Server** on `http://127.0.0.1:8001`
-2. Start the **Main API Server** (FastAPI) on `http://127.0.0.1:8000`
-3. Automatically serve the frontend from the root URL.
+1. Start the **MCP Server** on port **8001** (streamable HTTP MCP endpoint **`http://127.0.0.1:8001/mcp`** — the URL registered in `MCP_SERVER_REGISTRY` for tool discovery)
+2. **Wait** until port 8001 accepts connections so FastAPI’s startup tool discovery does not race the MCP process
+3. Start the **Main API Server** (FastAPI + static frontend) on `http://127.0.0.1:8000` via `uvicorn`
 
 Open your browser to [http://127.0.0.1:8000](http://127.0.0.1:8000) to start using the app.
 
